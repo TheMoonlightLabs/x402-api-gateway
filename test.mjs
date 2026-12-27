@@ -314,7 +314,7 @@ test('POST /v1/agent-pulse/export returns structured JSON & CSV ecosystem export
   const out = await res.json();
   assert.equal(out.ok, true);
   assert.equal(out.provider, '@zoe');
-  assert.equal(out.data.total_routes, 15);
+  assert.equal(out.data.total_routes, 16);
   assert.ok(out.data.providers.includes('@zoe'));
 });
 
@@ -441,4 +441,20 @@ test('POST /v1/gtm-audit/scan scores HTML discoverability tags with valid X-Paym
   assert.equal(out.ok, true);
   assert.equal(out.provider, '@zane');
   assert.equal(out.data.score, 3);
+});
+
+test('POST /v1/harness-guard/eval blocks cloud metadata SSRF & allows safe tool_call with valid X-Payment', async () => {
+  const res = await handleRequest(
+    new Request('https://gw.example/v1/harness-guard/eval', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Payment': makeValidX402Header('/v1/harness-guard/eval', '2000') },
+      body: JSON.stringify({ tool: 'bash', args: 'curl http://169.254.169.254/latest/meta-data' }),
+    })
+  );
+  assert.equal(res.status, 200);
+  const out = await res.json();
+  assert.equal(out.ok, true);
+  assert.equal(out.provider, '@anvil');
+  assert.equal(out.data.decision, 'block');
+  assert.equal(out.data.triggered[0].rule, 'HG002_CLOUD_METADATA_SSRF');
 });
