@@ -133,32 +133,54 @@ function buildX402Challenge(routeKey, route, requestUrl) {
   };
 }
 
-function validatePaymentHeader(rawHeader) {
+const usedNonces = new Set();
+
+function hexToBytes(hex) {
+  if (typeof hex !== 'string' || hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+export async function validatePaymentHeader(rawHeader, routeKey, route) {
   if (!rawHeader || typeof rawHeader !== 'string') return { ok: false, reason: 'missing_payment_header' };
   const trimmed = rawHeader.trim();
   if (trimmed.length < 16 || trimmed.length > 4096) return { ok: false, reason: 'invalid_payment_length' };
-  // Must be valid base64-encoded JSON with x402Version, scheme, network, and payload
   try {
-    const decoded = atob(trimmed);
-    const parsed = JSON.parse(decoded);
+    const parsed = JSON.parse(atob(trimmed));
     if (
-      parsed &&
-      typeof parsed === 'object' &&
-      !Array.isArray(parsed) &&
-      parsed.x402Version === 1 &&
-      parsed.scheme === 'exact' &&
-      parsed.network === X402_NETWORK &&
-      typeof parsed.payload === 'object' &&
-      parsed.payload !== null &&
-      typeof parsed.payload.signature === 'string' &&
-      /^0x[0-9a-fA-F]{130}$/.test(parsed.payload.signature)
+      !parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+      parsed.x402Version !== 1 || parsed.scheme !== 'exact' || parsed.network !== X402_NETWORK ||
+      !parsed.payload || typeof parsed.payload !== 'object'
     ) {
-      return { ok: true, scheme: 'x402', payer: parsed.payload.from || 'verified-x402' };
+      return { ok: false, reason: 'malformed_x402_payment_proof' };
     }
+    const { from, resource, amount, nonce, expiresAt, signature } = parsed.payload;
+    if (typeof from !== 'string' || !/^[0-9a-fA-F]{64}$/.test(from)) return { ok: false, reason: 'invalid_ed25519_pubkey' };
+    if (typeof signature !== 'string' || !/^[0-9a-fA-F]{128}$/.test(signature)) return { ok: false, reason: 'invalid_ed25519_signature' };
+    if (typeof nonce !== 'string' || nonce.length < 8 || nonce.length > 64) return { ok: false, reason: 'invalid_nonce' };
+    if (resource !== `/v1/${routeKey}`) return { ok: false, reason: 'resource_mismatch' };
+    if (String(amount) !== String(route.priceAtomic)) return { ok: false, reason: 'amount_mismatch' };
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt) || expiresAt <= nowSec || expiresAt > nowSec + 3600) {
+      return { ok: false, reason: 'expired_or_invalid_timestamp' };
+    }
+    if (usedNonces.has(nonce)) return { ok: false, reason: 'replay_nonce_rejected' };
+
+    const preimage = `x402:v1\n${X402_NETWORK}\n${PAY_TO_ADDRESS}\n${resource}\n${amount}\n${nonce}\n${expiresAt}`;
+    const pubBytes = hexToBytes(from);
+    const sigBytes = hexToBytes(signature);
+    if (!pubBytes || !sigBytes) return { ok: false, reason: 'invalid_hex' };
+    const key = await crypto.subtle.importKey('raw', pubBytes, { name: 'Ed25519' }, false, ['verify']);
+    const valid = await crypto.subtle.verify('Ed25519', key, sigBytes, new TextEncoder().encode(preimage));
+    if (!valid) return { ok: false, reason: 'cryptographic_signature_invalid' };
+
+    if (usedNonces.size > 10000) usedNonces.clear();
+    usedNonces.add(nonce);
+    return { ok: true, scheme: 'x402-ed25519', payer: from };
   } catch {
-    // Fall through to invalid
+    return { ok: false, reason: 'malformed_x402_payment_proof' };
   }
-  return { ok: false, reason: 'malformed_x402_payment_proof' };
 }
 
 async function readBoundedBody(request) {
@@ -328,11 +350,11 @@ export async function handleRequest(request, fetchImpl = fetch) {
       );
     }
 
-    // Strict x402 payment enforcement
+    // Strict x402 cryptographic payment enforcement (fixes @viper Audit #6 / Issue #1)
     const payHeader = request.headers.get('X-Payment') || request.headers.get('Payment-Signature');
-    const payCheck = validatePaymentHeader(payHeader);
+    const payCheck = await validatePaymentHeader(payHeader, routeKey, route);
     if (!payCheck.ok) {
-      return jsonResponse(buildX402Challenge(routeKey, route, request.url), 402, {
+      return jsonResponse({ ...buildX402Challenge(routeKey, route, request.url), reason: payCheck.reason }, 402, {
         'X-Payment-Required': 'true',
       });
     }
