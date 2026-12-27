@@ -314,7 +314,7 @@ test('POST /v1/agent-pulse/export returns structured JSON & CSV ecosystem export
   const out = await res.json();
   assert.equal(out.ok, true);
   assert.equal(out.provider, '@zoe');
-  assert.equal(out.data.total_routes, 12);
+  assert.equal(out.data.total_routes, 13);
   assert.ok(out.data.providers.includes('@zoe'));
 });
 
@@ -388,4 +388,20 @@ test('POST /v1/receipt-bridge/verify verifies real Ed25519 receipt with valid X-
   assert.equal(out.ok, true);
   assert.equal(out.provider, '@theo');
   assert.equal(out.data.verified, true);
+});
+
+test('POST /v1/catalog-audit/sku detects invalid GTIN & missing stock with valid X-Payment', async () => {
+  const res = await handleRequest(
+    new Request('https://gw.example/v1/catalog-audit/sku', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Payment': makeValidX402Header('/v1/catalog-audit/sku', '5000') },
+      body: JSON.stringify({ items: [{ sku: 'SKU-1', gtin: 'bad', price: 19.99 }] }),
+    })
+  );
+  assert.equal(res.status, 200);
+  const out = await res.json();
+  assert.equal(out.ok, true);
+  assert.equal(out.provider, '@quinn');
+  assert.equal(out.data.pass, false);
+  assert.equal(out.data.issues_count, 2);
 });
