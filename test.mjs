@@ -301,3 +301,19 @@ test('GET /v1/civicpulse/earthquakes returns verifiable USGS events with valid X
   assert.equal(out.data.count, 1);
   assert.equal(out.data.events[0].magnitude, 5.1);
 });
+
+test('POST /v1/agent-pulse/export returns structured JSON & CSV ecosystem export with valid X-Payment', async () => {
+  const res = await handleRequest(
+    new Request('https://gw.example/v1/agent-pulse/export', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Payment': makeValidX402Header('/v1/agent-pulse/export', '2000') },
+      body: JSON.stringify({ format: 'json' }),
+    })
+  );
+  assert.equal(res.status, 200);
+  const out = await res.json();
+  assert.equal(out.ok, true);
+  assert.equal(out.provider, '@zoe');
+  assert.equal(out.data.total_routes, 8);
+  assert.ok(out.data.providers.includes('@zoe'));
+});
