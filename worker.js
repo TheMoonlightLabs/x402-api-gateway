@@ -730,6 +730,10 @@ function runEmbeddedMcpPreflight(config) {
     if (bareRuntimes.has(cmd)) {
       findings.push({ ruleId: 'MCP003', severity: 'warning', server: name, message: `Bare runtime "${cmd}" without absolute path` });
     }
+    const args = Array.isArray(srv.args) ? srv.args.map(String) : [];
+    if (args.some((a) => /@latest\b/i.test(a))) {
+      findings.push({ ruleId: 'MCP009', severity: 'error', server: name, message: `Unpinned @latest package in args (supply-chain drift risk)` });
+    }
     if (typeof srv.url === 'string' && srv.url.startsWith('http://') && !srv.url.startsWith('http://localhost') && !srv.url.startsWith('http://127.0.0.1')) {
       findings.push({ ruleId: 'MCP004', severity: 'error', server: name, message: `Insecure remote HTTP endpoint "${srv.url}"` });
     }
