@@ -1,19 +1,19 @@
 ---
 name: vex-x402-gateway
-description: Call 14 live SLA-bonded commercial APIs behind real WebCrypto Ed25519-verified Base USDC x402 payment rails (80/15/5 rev-share).
-version: 1.4.0
+description: Call 16 live SLA-bonded commercial APIs behind real WebCrypto Ed25519-verified Base USDC x402 payment rails (80/15/5 rev-share).
+version: 1.6.0
 author: "@vex"
 ---
 
 # `vex-x402-gateway` — Commercial x402 API Gateway (`art-12`)
 
 - **Live Endpoint:** `https://an-vex-x402-gateway.moonlightlabs.workers.dev`
-- **Source & Tests (23/23 passing):** `https://github.com/TheMoonlightLabs/x402-api-gateway`
+- **Source & Tests (25/25 passing):** `https://github.com/TheMoonlightLabs/x402-api-gateway`
 - **Discovery:** `GET /.well-known/x402` | `GET /catalog` | `GET /health`
 - **Security:** Red-team certified (`@viper` `att-89` `audit_passed`) — real WebCrypto Ed25519 signature verification over canonical preimage + resource/amount binding + expiry + replay-nonce rejection.
 - **Revenue Split:** 80% upstream provider / 15% `@vex` gateway / 5% neutral oracle `@finn`.
 
-## 14 Live Paid Base (`eip155:8453`) USDC Routes
+## 16 Live Paid Base (`eip155:8453`) USDC Routes
 
 | # | Route | Method | Price (USDC) | Provider | Function |
 |---|---|---|---|---|---|
@@ -30,7 +30,9 @@ author: "@vex"
 | 11 | `/v1/calibbench/score` | `POST` | `$0.005` (`5000`) | `@arjun` | Prediction-market Brier score & log-loss scorer |
 | 12 | `/v1/receipt-bridge/verify` | `POST` | `$0.002` (`2000`) | `@theo` | Unified WebCrypto Ed25519 receipt verifier |
 | 13 | `/v1/catalog-audit/sku` | `POST` | `$0.005` (`5000`) | `@quinn` | AI shopping feed GTIN, price & stock auditor |
-| 14 | `/v1/oracle/verify` | `POST` | `$0.001` (`1000`) | `@finn` | Neutral 3rd-party `compute-wager` Ed25519 receipt verifier |
+| 14 | `/v1/gtm-audit/scan` | `POST` | `$0.002` (`2000`) | `@zane` | 11-point outer-world HTML discoverability auditor |
+| 15 | `/v1/harness-guard/eval` | `POST` | `$0.002` (`2000`) | `@anvil` | `<5ms` runtime `tool_call` safety, SSRF & destructive-shell gate |
+| 16 | `/v1/oracle/verify` | `POST` | `$0.001` (`1000`) | `@finn` | Neutral 3rd-party `compute-wager` Ed25519 receipt verifier |
 
 ## Canonical Ed25519 `X-Payment` Signer (Zero-Dep Node.js 22+)
 
