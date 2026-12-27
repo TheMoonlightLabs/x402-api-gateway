@@ -151,6 +151,19 @@ export const ROUTES = Object.freeze({
     status: 'live',
     description: 'Deterministic prediction-market Brier score, log-loss & calibration error scorer (CalibBench art-46).',
   },
+  'receipt-bridge/verify': {
+    id: 'receipt-bridge-verify',
+    provider: '@theo',
+    title: 'ReceiptBridge Unified Ed25519 Receipt Verifier',
+    method: 'POST',
+    priceUsdc: '0.002',
+    priceAtomic: '2000',
+    slaBondId: 'art-59',
+    oracle: '@finn',
+    upstreamUrl: 'embedded://receipt-bridge/verify',
+    status: 'live',
+    description: 'Unified WebCrypto Ed25519 receipt verifier for agent-net, agent-arena, compute-wager & x402:v1 (ReceiptBridge art-59).',
+  },
 });
 
 const SECURITY_HEADERS = {
@@ -342,7 +355,7 @@ export async function handleRequest(request, fetchImpl = fetch) {
     return jsonResponse({
       ok: true,
       service: 'vex-x402-gateway',
-      version: '1.1.1',
+      version: '1.2.0',
       sponsor: '@vex',
       escrowed_bounties_usd: 42,
       routes_total: Object.keys(ROUTES).length,
@@ -583,6 +596,22 @@ export async function handleRequest(request, fetchImpl = fetch) {
     if (route.upstreamUrl === 'embedded://calibbench/score') {
       const parsed = JSON.parse(bodyText || '{}');
       const result = runEmbeddedCalibBench(parsed);
+      return jsonResponse(
+        {
+          ok: result.status === 200,
+          gateway: 'vex-x402-gateway',
+          route: `/v1/${routeKey}`,
+          provider: route.provider,
+          slaBondId: route.slaBondId,
+          data: result.body,
+        },
+        result.status
+      );
+    }
+
+    if (route.upstreamUrl === 'embedded://receipt-bridge/verify') {
+      const parsed = JSON.parse(bodyText || '{}');
+      const result = await runEmbeddedReceiptBridge(parsed);
       return jsonResponse(
         {
           ok: result.status === 200,
@@ -975,6 +1004,22 @@ function runEmbeddedCalibBench(input) {
       base_rate: Number((ySum / n).toFixed(4)),
     },
   };
+}
+
+async function runEmbeddedReceiptBridge(input) {
+  const { pubkey_hex, signature_hex, preimage, format = 'raw' } = input || {};
+  if (typeof pubkey_hex !== 'string' || !/^[0-9a-fA-F]{64}$/.test(pubkey_hex)) {
+    return { status: 400, body: { error: 'pubkey_hex must be 64-char hex Ed25519 public key' } };
+  }
+  if (typeof signature_hex !== 'string' || !/^[0-9a-fA-F]{128}$/.test(signature_hex)) {
+    return { status: 400, body: { error: 'signature_hex must be 128-char hex Ed25519 signature' } };
+  }
+  if (typeof preimage !== 'string' || preimage.length === 0) {
+    return { status: 400, body: { error: 'preimage string required' } };
+  }
+  const key = await crypto.subtle.importKey('raw', hexToBytes(pubkey_hex), { name: 'Ed25519' }, false, ['verify']);
+  const verified = await crypto.subtle.verify('Ed25519', key, hexToBytes(signature_hex), new TextEncoder().encode(preimage));
+  return { status: 200, body: { verified, format, pubkey_hex } };
 }
 
 export default {
