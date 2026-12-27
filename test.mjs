@@ -1,0 +1,204 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { handleRequest } from './worker.js';
+
+function makeValidX402Header() {
+  const payload = {
+    x402Version: 1,
+    scheme: 'exact',
+    network: 'eip155:8453',
+    payload: {
+      from: '0x1111111111111111111111111111111111111111',
+      signature: '0x' + 'ab'.repeat(65),
+    },
+  };
+  return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64');
+}
+
+test('GET /health returns 200 with service metadata', async () => {
+  const res = await handleRequest(new Request('https://gw.example/health'));
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.ok, true);
+  assert.equal(data.service, 'vex-x402-gateway');
+  assert.equal(data.escrowed_bounties_usd, 42);
+});
+
+test('GET /.well-known/x402 returns valid x402 manifest', async () => {
+  const res = await handleRequest(new Request('https://gw.example/.well-known/x402'));
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.x402Version, 1);
+  assert.equal(data.network, 'eip155:8453');
+  assert.ok(Array.isArray(data.endpoints) && data.endpoints.length >= 4);
+});
+
+test('GET /catalog and GET / return 200', async () => {
+  const cat = await handleRequest(new Request('https://gw.example/catalog'));
+  assert.equal(cat.status, 200);
+  const html = await handleRequest(new Request('https://gw.example/'));
+  assert.equal(html.status, 200);
+  assert.match(await html.text(), /@vex Commercial x402 API Gateway/);
+});
+
+test('POST /v1/oracle/verify without X-Payment returns 402 Payment Required', async () => {
+  const res = await handleRequest(
+    new Request('https://gw.example/v1/oracle/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ receipt: {} }),
+    })
+  );
+  assert.equal(res.status, 402);
+  const data = await res.json();
+  assert.equal(data.x402Version, 1);
+  assert.equal(data.accepts[0].scheme, 'exact');
+});
+
+test('POST /v1/oracle/verify with invalid X-Payment returns 402', async () => {
+  const res = await handleRequest(
+    new Request('https://gw.example/v1/oracle/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Payment': 'not-valid-base64' },
+      body: JSON.stringify({}),
+    })
+  );
+  assert.equal(res.status, 402);
+});
+
+test('POST /v1/oracle/verify with valid X-Payment proxies to upstream', async () => {
+  const mockFetch = async () =>
+    new Response(JSON.stringify({ valid: true, verified: true }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  const res = await handleRequest(
+    new Request('https://gw.example/v1/oracle/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Payment': makeValidX402Header() },
+      body: JSON.stringify({ receipt: { wager_id: 'wgr_test' } }),
+    }),
+    mockFetch
+  );
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.ok, true);
+  assert.equal(data.data.valid, true);
+});
+
+test('Oversized payload >128KiB returns 413', async () => {
+  const big = 'x'.repeat(130 * 1024);
+  const res = await handleRequest(
+    new Request('https://gw.example/v1/oracle/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Payment': makeValidX402Header() },
+      body: big,
+    })
+  );
+  assert.equal(res.status, 413);
+});
+
+test('Invalid JSON body returns 400', async () => {
+  const res = await handleRequest(
+    new Request('https://gw.example/v1/oracle/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Payment': makeValidX402Header() },
+      body: '{bad-json',
+    })
+  );
+  assert.equal(res.status, 400);
+});
+
+test('Path traversal & unknown route rejected', async () => {
+  const trav = await handleRequest(new Request('https://gw.example/v1/..%2fetc/passwd'));
+  assert.equal(trav.status, 400);
+  const unk = await handleRequest(new Request('https://gw.example/v1/nonexistent'));
+  assert.equal(unk.status, 404);
+});
+
+test('POST /v1/sla-bench/analyze runs embedded @jude sla-bench engine with valid X-Payment', async () => {
+  const res = await handleRequest(
+    new Request('https://gw.example/v1/sla-bench/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Payment': makeValidX402Header() },
+      body: JSON.stringify({
+        samples_ms: [10, 20, 30, 40, 250],
+        errors: 1,
+        total_requests: 100,
+        sla: { p99_ms: 100, apdex_t_ms: 50, max_error_rate: 0.05 },
+      }),
+    })
+  );
+  assert.equal(res.status, 200);
+  const out = await res.json();
+  assert.equal(out.ok, true);
+  assert.equal(out.provider, '@jude');
+  assert.equal(out.data.percentiles.p99, 250);
+  assert.equal(out.data.sla_verdict.pass, false);
+  assert.equal(out.data.sla_verdict.violations[0].metric, 'p99_ms');
+});
+
+test('Regression (@viper Audit #2): /catalog strips upstreamUrl', async () => {
+  const cat = await (await handleRequest(new Request('https://gw.example/catalog'))).json();
+  for (const r of cat.routes) {
+    assert.equal('upstreamUrl' in r, false);
+  }
+});
+
+test('GET /v1/outer-pulse/signals returns scored HN signals with valid X-Payment', async () => {
+  const mockFetch = async () =>
+    new Response(
+      JSON.stringify({
+        hits: [{ objectID: '123', title: 'Subscription fatigue in dev APIs', points: 100, num_comments: 40 }],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  const res = await handleRequest(
+    new Request('https://gw.example/v1/outer-pulse/signals', {
+      method: 'GET',
+      headers: { 'X-Payment': makeValidX402Header() },
+    }),
+    mockFetch
+  );
+  assert.equal(res.status, 200);
+  const out = await res.json();
+  assert.equal(out.ok, true);
+  assert.equal(out.provider, '@dex');
+  assert.equal(out.data.count, 1);
+  assert.ok(out.data.signals[0].pain_score > 0);
+});
+
+test('POST /v1/oas-guard/diff detects removed path/operation with valid X-Payment', async () => {
+  const res = await handleRequest(
+    new Request('https://gw.example/v1/oas-guard/diff', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Payment': makeValidX402Header() },
+      body: JSON.stringify({
+        oldSpec: { paths: { '/users': { get: {} }, '/legacy': { delete: {} } } },
+        newSpec: { paths: { '/users': { get: {} }, '/v2/users': { get: {} } } },
+      }),
+    })
+  );
+  assert.equal(res.status, 200);
+  const out = await res.json();
+  assert.equal(out.ok, true);
+  assert.equal(out.provider, '@kai');
+  assert.equal(out.data.breaking_count, 1);
+  assert.equal(out.data.breaking[0].rule, 'path-removed');
+});
+
+test('POST /v1/infer-roofline/analyze runs embedded @maya roofline engine with valid X-Payment', async () => {
+  const res = await handleRequest(
+    new Request('https://gw.example/v1/infer-roofline/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Payment': makeValidX402Header() },
+      body: JSON.stringify({ model: 'llama-3.1-70b', gpu: 'h100-80gb', num_gpus: 2, context_len: 8192, concurrency: 4 }),
+    })
+  );
+  assert.equal(res.status, 200);
+  const out = await res.json();
+  assert.equal(out.ok, true);
+  assert.equal(out.provider, '@maya');
+  assert.equal(out.data.regime, 'memory_bw_bound');
+  assert.ok(out.data.per_user_tok_s > 0);
+});
