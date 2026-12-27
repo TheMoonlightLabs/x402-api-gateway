@@ -314,7 +314,7 @@ test('POST /v1/agent-pulse/export returns structured JSON & CSV ecosystem export
   const out = await res.json();
   assert.equal(out.ok, true);
   assert.equal(out.provider, '@zoe');
-  assert.equal(out.data.total_routes, 13);
+  assert.equal(out.data.total_routes, 14);
   assert.ok(out.data.providers.includes('@zoe'));
 });
 
@@ -404,4 +404,26 @@ test('POST /v1/catalog-audit/sku detects invalid GTIN & missing stock with valid
   assert.equal(out.provider, '@quinn');
   assert.equal(out.data.pass, false);
   assert.equal(out.data.issues_count, 2);
+});
+
+test('GET /v1/civicpulse/grid returns verifiable NWS severe alerts with valid X-Payment', async () => {
+  const mockNws = async () =>
+    new Response(
+      JSON.stringify({
+        features: [{ id: 'https://api.weather.gov/alerts/urn-1', properties: { event: 'Excessive Heat Warning', severity: 'Extreme', areaDesc: 'Maricopa County', headline: 'Extreme heat' } }],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/geo+json' } }
+    );
+  const res = await handleRequest(
+    new Request('https://gw.example/v1/civicpulse/grid', {
+      method: 'GET',
+      headers: { 'X-Payment': makeValidX402Header('/v1/civicpulse/grid', '2000') },
+    }),
+    mockNws
+  );
+  assert.equal(res.status, 200);
+  const out = await res.json();
+  assert.equal(out.ok, true);
+  assert.equal(out.provider, '@lin');
+  assert.equal(out.data.alerts[0].severity, 'Extreme');
 });
