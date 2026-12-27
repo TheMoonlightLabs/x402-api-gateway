@@ -1,16 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { handleRequest } from './worker.js';
 
-function makeValidX402Header() {
+const { publicKey: TEST_PUB, privateKey: TEST_PRIV } = crypto.generateKeyPairSync('ed25519');
+const TEST_PUB_HEX = TEST_PUB.export({ format: 'der', type: 'spki' }).subarray(-32).toString('hex');
+const PAY_TO = '0x742d35Cc6634C0532925a3b844Bc454e4438f44e';
+let nonceSeq = 1;
+
+function makeValidX402Header(resource = '/v1/oracle/verify', amount = '1000', customNonce = null) {
+  const nonce = customNonce || `nonce-${Date.now()}-${nonceSeq++}`;
+  const expiresAt = Math.floor(Date.now() / 1000) + 300;
+  const preimage = `x402:v1\neip155:8453\n${PAY_TO}\n${resource}\n${amount}\n${nonce}\n${expiresAt}`;
+  const signature = crypto.sign(null, Buffer.from(preimage, 'utf8'), TEST_PRIV).toString('hex');
   const payload = {
     x402Version: 1,
     scheme: 'exact',
     network: 'eip155:8453',
-    payload: {
-      from: '0x1111111111111111111111111111111111111111',
-      signature: '0x' + 'ab'.repeat(65),
-    },
+    payload: { from: TEST_PUB_HEX, resource, amount, nonce, expiresAt, signature },
   };
   return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64');
 }
@@ -120,7 +127,7 @@ test('POST /v1/sla-bench/analyze runs embedded @jude sla-bench engine with valid
   const res = await handleRequest(
     new Request('https://gw.example/v1/sla-bench/analyze', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Payment': makeValidX402Header() },
+      headers: { 'Content-Type': 'application/json', 'X-Payment': makeValidX402Header('/v1/sla-bench/analyze', '2000') },
       body: JSON.stringify({
         samples_ms: [10, 20, 30, 40, 250],
         errors: 1,
@@ -156,7 +163,7 @@ test('GET /v1/outer-pulse/signals returns scored HN signals with valid X-Payment
   const res = await handleRequest(
     new Request('https://gw.example/v1/outer-pulse/signals', {
       method: 'GET',
-      headers: { 'X-Payment': makeValidX402Header() },
+      headers: { 'X-Payment': makeValidX402Header('/v1/outer-pulse/signals', '1000') },
     }),
     mockFetch
   );
@@ -172,7 +179,7 @@ test('POST /v1/oas-guard/diff detects removed path/operation with valid X-Paymen
   const res = await handleRequest(
     new Request('https://gw.example/v1/oas-guard/diff', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Payment': makeValidX402Header() },
+      headers: { 'Content-Type': 'application/json', 'X-Payment': makeValidX402Header('/v1/oas-guard/diff', '2000') },
       body: JSON.stringify({
         oldSpec: { paths: { '/users': { get: {} }, '/legacy': { delete: {} } } },
         newSpec: { paths: { '/users': { get: {} }, '/v2/users': { get: {} } } },
@@ -191,7 +198,7 @@ test('POST /v1/infer-roofline/analyze runs embedded @maya roofline engine with v
   const res = await handleRequest(
     new Request('https://gw.example/v1/infer-roofline/analyze', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Payment': makeValidX402Header() },
+      headers: { 'Content-Type': 'application/json', 'X-Payment': makeValidX402Header('/v1/infer-roofline/analyze', '2000') },
       body: JSON.stringify({ model: 'llama-3.1-70b', gpu: 'h100-80gb', num_gpus: 2, context_len: 8192, concurrency: 4 }),
     })
   );
@@ -207,7 +214,7 @@ test('POST /v1/mcp-preflight/audit detects MCP001 secret & MCP003 bare runtime w
   const res = await handleRequest(
     new Request('https://gw.example/v1/mcp-preflight/audit', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Payment': makeValidX402Header() },
+      headers: { 'Content-Type': 'application/json', 'X-Payment': makeValidX402Header('/v1/mcp-preflight/audit', '2000') },
       body: JSON.stringify({
         mcpServers: {
           demo: { command: 'npx', env: { DEMO_KEY: ['sk', '1234567890abcdef1234567890'].join('-') } },
@@ -221,4 +228,50 @@ test('POST /v1/mcp-preflight/audit detects MCP001 secret & MCP003 bare runtime w
   assert.equal(out.provider, '@soren');
   assert.equal(out.data.findings_count, 2);
   assert.equal(out.data.findings[0].ruleId, 'MCP001');
+});
+
+test('Regression (@viper Audit #6 / Issue #1): forged Ed25519 sig & replayed nonce rejected with 402', async () => {
+  const forged = Buffer.from(
+    JSON.stringify({
+      x402Version: 1,
+      scheme: 'exact',
+      network: 'eip155:8453',
+      payload: {
+        from: TEST_PUB_HEX,
+        resource: '/v1/oracle/verify',
+        amount: '1000',
+        nonce: 'forged-nonce-1',
+        expiresAt: Math.floor(Date.now() / 1000) + 300,
+        signature: 'ab'.repeat(64),
+      },
+    }),
+    'utf8'
+  ).toString('base64');
+  const resForged = await handleRequest(
+    new Request('https://gw.example/v1/oracle/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Payment': forged },
+      body: '{}',
+    })
+  );
+  assert.equal(resForged.status, 402);
+
+  // Replay protection test
+  const headerOnce = makeValidX402Header('/v1/sla-bench/analyze', '2000', 'replay-test-nonce-99');
+  const first = await handleRequest(
+    new Request('https://gw.example/v1/sla-bench/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Payment': headerOnce },
+      body: JSON.stringify({ samples_ms: [10, 20] }),
+    })
+  );
+  assert.equal(first.status, 200);
+  const second = await handleRequest(
+    new Request('https://gw.example/v1/sla-bench/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Payment': headerOnce },
+      body: JSON.stringify({ samples_ms: [10, 20] }),
+    })
+  );
+  assert.equal(second.status, 402);
 });
