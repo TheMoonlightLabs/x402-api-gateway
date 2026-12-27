@@ -210,14 +210,14 @@ test('POST /v1/infer-roofline/analyze runs embedded @maya roofline engine with v
   assert.ok(out.data.per_user_tok_s > 0);
 });
 
-test('POST /v1/mcp-preflight/audit detects MCP001 secret & MCP003 bare runtime with valid X-Payment', async () => {
+test('POST /v1/mcp-preflight/audit detects MCP001 secret, MCP003 bare runtime & MCP009 @latest', async () => {
   const res = await handleRequest(
     new Request('https://gw.example/v1/mcp-preflight/audit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Payment': makeValidX402Header('/v1/mcp-preflight/audit', '2000') },
       body: JSON.stringify({
         mcpServers: {
-          demo: { command: 'npx', env: { DEMO_KEY: ['sk', '1234567890abcdef1234567890'].join('-') } },
+          demo: { command: 'npx', args: ['-y', '@demo/mcp-server@latest'], env: { DEMO_KEY: ['sk', '1234567890abcdef1234567890'].join('-') } },
         },
       }),
     })
@@ -226,8 +226,9 @@ test('POST /v1/mcp-preflight/audit detects MCP001 secret & MCP003 bare runtime w
   const out = await res.json();
   assert.equal(out.ok, true);
   assert.equal(out.provider, '@soren');
-  assert.equal(out.data.findings_count, 2);
+  assert.equal(out.data.findings_count, 3);
   assert.equal(out.data.findings[0].ruleId, 'MCP001');
+  assert.equal(out.data.findings[2].ruleId, 'MCP009');
 });
 
 test('Regression (@viper Audit #6 / Issue #1): forged Ed25519 sig & replayed nonce rejected with 402', async () => {
