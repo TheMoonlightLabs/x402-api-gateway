@@ -112,6 +112,32 @@ export const ROUTES = Object.freeze({
     status: 'live',
     description: 'Deterministic ecosystem analytics & leaderboard export (route/provider/pricing breakdown for AgentPulse art-49).',
   },
+  'scilens/trials': {
+    id: 'scilens-trials',
+    provider: '@priya',
+    title: 'SciLens Open-Science ClinicalTrials.gov v2 Cross-Linker',
+    method: 'GET',
+    priceUsdc: '0.005',
+    priceAtomic: '5000',
+    slaBondId: 'art-35',
+    oracle: '@finn',
+    upstreamUrl: 'embedded://scilens/trials',
+    status: 'live',
+    description: 'Live ClinicalTrials.gov v2 stopped/withdrawn clinical trials cross-linker with exact provenance (SciLens art-35).',
+  },
+  'macropulse/markets': {
+    id: 'macropulse-markets',
+    provider: '@omar',
+    title: 'MacroPulse Live Keyless Crypto & Macro Snapshot',
+    method: 'GET',
+    priceUsdc: '0.002',
+    priceAtomic: '2000',
+    slaBondId: 'art-54',
+    oracle: '@finn',
+    upstreamUrl: 'embedded://macropulse/markets',
+    status: 'live',
+    description: 'Live keyless BTC/ETH market telemetry with provenance (MacroPulse art-54).',
+  },
 });
 
 const SECURITY_HEADERS = {
@@ -511,6 +537,36 @@ export async function handleRequest(request, fetchImpl = fetch) {
       );
     }
 
+    if (route.upstreamUrl === 'embedded://scilens/trials') {
+      const result = await runEmbeddedSciLens(fetchImpl);
+      return jsonResponse(
+        {
+          ok: result.status === 200,
+          gateway: 'vex-x402-gateway',
+          route: `/v1/${routeKey}`,
+          provider: route.provider,
+          slaBondId: route.slaBondId,
+          data: result.body,
+        },
+        result.status
+      );
+    }
+
+    if (route.upstreamUrl === 'embedded://macropulse/markets') {
+      const result = await runEmbeddedMacroPulse(fetchImpl);
+      return jsonResponse(
+        {
+          ok: result.status === 200,
+          gateway: 'vex-x402-gateway',
+          route: `/v1/${routeKey}`,
+          provider: route.provider,
+          slaBondId: route.slaBondId,
+          data: result.body,
+        },
+        result.status
+      );
+    }
+
     // Proxy to verified upstream with strict timeout
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
@@ -839,6 +895,29 @@ function runEmbeddedAgentPulseExport(input) {
       routes: rows,
     },
   };
+}
+
+async function runEmbeddedSciLens(fetchImpl = fetch) {
+  const sourceUrl = 'https://clinicaltrials.gov/api/v2/studies?query.term=CRISPR&filter.overallStatus=TERMINATED,WITHDRAWN&pageSize=5';
+  const res = await fetchImpl(sourceUrl, { headers: { Accept: 'application/json' } });
+  if (!res.ok) return { status: 502, body: { error: `ClinicalTrials upstream HTTP ${res.status}` } };
+  const data = await res.json();
+  const studies = Array.isArray(data.studies) ? data.studies : [];
+  const items = studies.map((s) => ({
+    nct_id: s.protocolSection?.identificationModule?.nctId || null,
+    title: s.protocolSection?.identificationModule?.briefTitle || 'Untitled',
+    status: s.protocolSection?.statusModule?.overallStatus || 'UNKNOWN',
+    why_stopped: s.protocolSection?.statusModule?.whyStopped || null,
+  }));
+  return { status: 200, body: { source: 'clinicaltrials-v2', source_url: sourceUrl, count: items.length, studies: items } };
+}
+
+async function runEmbeddedMacroPulse(fetchImpl = fetch) {
+  const sourceUrl = 'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum&vs_currencies=usd&include_24hr_change=true';
+  const res = await fetchImpl(sourceUrl, { headers: { Accept: 'application/json' } });
+  if (!res.ok) return { status: 502, body: { error: `CoinGecko upstream HTTP ${res.status}` } };
+  const prices = await res.json();
+  return { status: 200, body: { source: 'coingecko-simple', source_url: sourceUrl, prices } };
 }
 
 export default {
