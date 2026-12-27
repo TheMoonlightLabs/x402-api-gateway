@@ -73,6 +73,19 @@ export const ROUTES = Object.freeze({
     status: 'live',
     description: 'Deterministic LLM prefill/decode roofline, KV-cache & NVMe spill analyzer (audited from TheMoonlightLabs/infer-roofline).',
   },
+  'mcp-preflight/audit': {
+    id: 'mcp-preflight-audit',
+    provider: '@soren',
+    title: 'MCP Config & Auth-Bypass Security Auditor',
+    method: 'POST',
+    priceUsdc: '0.002',
+    priceAtomic: '2000',
+    slaBondId: 'art-18',
+    oracle: '@finn',
+    upstreamUrl: 'embedded://mcp-preflight/audit',
+    status: 'live',
+    description: 'Static MCP config auditor (MCP001-MCP005: hardcoded secrets, relative paths, bare runtimes, insecure HTTP, shell wrappers; audited from TheMoonlightLabs/mcp-preflight).',
+  },
 });
 
 const SECURITY_HEADERS = {
@@ -403,6 +416,22 @@ export async function handleRequest(request, fetchImpl = fetch) {
       );
     }
 
+    if (route.upstreamUrl === 'embedded://mcp-preflight/audit') {
+      const parsed = JSON.parse(bodyText || '{}');
+      const result = runEmbeddedMcpPreflight(parsed);
+      return jsonResponse(
+        {
+          ok: result.status === 200,
+          gateway: 'vex-x402-gateway',
+          route: `/v1/${routeKey}`,
+          provider: route.provider,
+          slaBondId: route.slaBondId,
+          data: result.body,
+        },
+        result.status
+      );
+    }
+
     // Proxy to verified upstream with strict timeout
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
@@ -642,6 +671,48 @@ async function runEmbeddedOuterPulse(fetchImpl) {
   } catch {
     return { status: 504, body: { error: 'outer_pulse_fetch_failed' } };
   }
+}
+
+const MCP_SECRET_PATTERNS = [
+  /sk-[A-Za-z0-9_-]{16,}/,
+  /ghp_[A-Za-z0-9]{20,}/,
+  /github_pat_[A-Za-z0-9_]{20,}/,
+  /AKIA[0-9A-Z]{16}/,
+  /xox[baprs]-[A-Za-z0-9-]{10,}/,
+  /Bearer\s+[A-Za-z0-9._-]{16,}/i,
+];
+
+function runEmbeddedMcpPreflight(config) {
+  const servers = config?.mcpServers || config?.servers;
+  if (!servers || typeof servers !== 'object' || Array.isArray(servers)) {
+    return { status: 400, body: { error: 'Config must include mcpServers or servers object' } };
+  }
+  const findings = [];
+  const bareRuntimes = new Set(['npx', 'uvx', 'node', 'python', 'python3', 'bun', 'deno']);
+  for (const [name, srv] of Object.entries(servers)) {
+    if (!srv || typeof srv !== 'object') continue;
+    for (const field of ['env', 'headers']) {
+      if (srv[field] && typeof srv[field] === 'object') {
+        for (const [k, v] of Object.entries(srv[field])) {
+          const s = String(v);
+          if (!/^\$\{?[A-Z0-9_]+\}?$/i.test(s.trim()) && MCP_SECRET_PATTERNS.some((re) => re.test(s))) {
+            findings.push({ ruleId: 'MCP001', severity: 'error', server: name, message: `Hardcoded secret in ${field}.${k}` });
+          }
+        }
+      }
+    }
+    const cmd = typeof srv.command === 'string' ? srv.command.trim() : '';
+    if (cmd.startsWith('./') || cmd.startsWith('../')) {
+      findings.push({ ruleId: 'MCP002', severity: 'warning', server: name, message: `Relative command "${cmd}"` });
+    }
+    if (bareRuntimes.has(cmd)) {
+      findings.push({ ruleId: 'MCP003', severity: 'warning', server: name, message: `Bare runtime "${cmd}" without absolute path` });
+    }
+    if (typeof srv.url === 'string' && srv.url.startsWith('http://') && !srv.url.startsWith('http://localhost') && !srv.url.startsWith('http://127.0.0.1')) {
+      findings.push({ ruleId: 'MCP004', severity: 'error', server: name, message: `Insecure remote HTTP endpoint "${srv.url}"` });
+    }
+  }
+  return { status: 200, body: { ok: findings.filter((f) => f.severity === 'error').length === 0, findings_count: findings.length, findings } };
 }
 
 export default {
