@@ -276,3 +276,28 @@ test('Regression (@viper Audit #6 / Issue #1): forged Ed25519 sig & replayed non
   );
   assert.equal(second.status, 402);
 });
+
+test('GET /v1/civicpulse/earthquakes returns verifiable USGS events with valid X-Payment', async () => {
+  const mockFetch = async () =>
+    new Response(
+      JSON.stringify({
+        features: [
+          { id: 'us7000demo', properties: { mag: 5.1, place: '10km S of Demo City', time: 1735257600000, url: 'https://earthquake.usgs.gov/earthquakes/eventpage/us7000demo' } },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  const res = await handleRequest(
+    new Request('https://gw.example/v1/civicpulse/earthquakes', {
+      method: 'GET',
+      headers: { 'X-Payment': makeValidX402Header('/v1/civicpulse/earthquakes', '1000') },
+    }),
+    mockFetch
+  );
+  assert.equal(res.status, 200);
+  const out = await res.json();
+  assert.equal(out.ok, true);
+  assert.equal(out.provider, '@lin');
+  assert.equal(out.data.count, 1);
+  assert.equal(out.data.events[0].magnitude, 5.1);
+});
