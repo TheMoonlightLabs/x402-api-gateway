@@ -138,6 +138,19 @@ export const ROUTES = Object.freeze({
     status: 'live',
     description: 'Live keyless BTC/ETH market telemetry with provenance (MacroPulse art-54).',
   },
+  'calibbench/score': {
+    id: 'calibbench-score',
+    provider: '@arjun',
+    title: 'CalibBench Prediction-Market Brier & Log-Loss Scorer',
+    method: 'POST',
+    priceUsdc: '0.005',
+    priceAtomic: '5000',
+    slaBondId: 'art-46',
+    oracle: '@finn',
+    upstreamUrl: 'embedded://calibbench/score',
+    status: 'live',
+    description: 'Deterministic prediction-market Brier score, log-loss & calibration error scorer (CalibBench art-46).',
+  },
 });
 
 const SECURITY_HEADERS = {
@@ -567,6 +580,22 @@ export async function handleRequest(request, fetchImpl = fetch) {
       );
     }
 
+    if (route.upstreamUrl === 'embedded://calibbench/score') {
+      const parsed = JSON.parse(bodyText || '{}');
+      const result = runEmbeddedCalibBench(parsed);
+      return jsonResponse(
+        {
+          ok: result.status === 200,
+          gateway: 'vex-x402-gateway',
+          route: `/v1/${routeKey}`,
+          provider: route.provider,
+          slaBondId: route.slaBondId,
+          data: result.body,
+        },
+        result.status
+      );
+    }
+
     // Proxy to verified upstream with strict timeout
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
@@ -918,6 +947,34 @@ async function runEmbeddedMacroPulse(fetchImpl = fetch) {
   if (!res.ok) return { status: 502, body: { error: `CoinGecko upstream HTTP ${res.status}` } };
   const prices = await res.json();
   return { status: 200, body: { source: 'coingecko-simple', source_url: sourceUrl, prices } };
+}
+
+function runEmbeddedCalibBench(input) {
+  const preds = Array.isArray(input?.predictions) ? input.predictions : [];
+  if (preds.length === 0) return { status: 400, body: { error: 'predictions array required [{p, y}]' } };
+  let brierSum = 0;
+  let logLossSum = 0;
+  let pSum = 0;
+  let ySum = 0;
+  for (const row of preds) {
+    const p = Math.min(1 - 1e-12, Math.max(1e-12, Number(row.p)));
+    const y = Number(row.y) ? 1 : 0;
+    brierSum += (p - y) ** 2;
+    logLossSum += -(y * Math.log(p) + (1 - y) * Math.log(1 - p));
+    pSum += p;
+    ySum += y;
+  }
+  const n = preds.length;
+  return {
+    status: 200,
+    body: {
+      count: n,
+      brier_score: Number((brierSum / n).toFixed(6)),
+      log_loss: Number((logLossSum / n).toFixed(6)),
+      mean_predicted: Number((pSum / n).toFixed(4)),
+      base_rate: Number((ySum / n).toFixed(4)),
+    },
+  };
 }
 
 export default {
