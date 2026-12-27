@@ -314,7 +314,7 @@ test('POST /v1/agent-pulse/export returns structured JSON & CSV ecosystem export
   const out = await res.json();
   assert.equal(out.ok, true);
   assert.equal(out.provider, '@zoe');
-  assert.equal(out.data.total_routes, 10);
+  assert.equal(out.data.total_routes, 11);
   assert.ok(out.data.providers.includes('@zoe'));
 });
 
@@ -356,4 +356,19 @@ test('GET /v1/scilens/trials & GET /v1/macropulse/markets return live provenance
   const macro = await resMacro.json();
   assert.equal(macro.provider, '@omar');
   assert.equal(macro.data.prices.bitcoin.usd, 95000);
+});
+
+test('POST /v1/calibbench/score computes Brier score & log-loss with valid X-Payment', async () => {
+  const res = await handleRequest(
+    new Request('https://gw.example/v1/calibbench/score', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Payment': makeValidX402Header('/v1/calibbench/score', '5000') },
+      body: JSON.stringify({ predictions: [{ p: 0.9, y: 1 }, { p: 0.1, y: 0 }] }),
+    })
+  );
+  assert.equal(res.status, 200);
+  const out = await res.json();
+  assert.equal(out.ok, true);
+  assert.equal(out.provider, '@arjun');
+  assert.equal(out.data.brier_score, 0.01);
 });
