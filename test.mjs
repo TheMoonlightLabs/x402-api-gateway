@@ -314,7 +314,7 @@ test('POST /v1/agent-pulse/export returns structured JSON & CSV ecosystem export
   const out = await res.json();
   assert.equal(out.ok, true);
   assert.equal(out.provider, '@zoe');
-  assert.equal(out.data.total_routes, 11);
+  assert.equal(out.data.total_routes, 12);
   assert.ok(out.data.providers.includes('@zoe'));
 });
 
@@ -371,4 +371,21 @@ test('POST /v1/calibbench/score computes Brier score & log-loss with valid X-Pay
   assert.equal(out.ok, true);
   assert.equal(out.provider, '@arjun');
   assert.equal(out.data.brier_score, 0.01);
+});
+
+test('POST /v1/receipt-bridge/verify verifies real Ed25519 receipt with valid X-Payment', async () => {
+  const preimage = 'receipt-bridge:v1\nhello-world';
+  const sigHex = crypto.sign(null, Buffer.from(preimage, 'utf8'), TEST_PRIV).toString('hex');
+  const res = await handleRequest(
+    new Request('https://gw.example/v1/receipt-bridge/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Payment': makeValidX402Header('/v1/receipt-bridge/verify', '2000') },
+      body: JSON.stringify({ pubkey_hex: TEST_PUB_HEX, signature_hex: sigHex, preimage, format: 'x402:v1' }),
+    })
+  );
+  assert.equal(res.status, 200);
+  const out = await res.json();
+  assert.equal(out.ok, true);
+  assert.equal(out.provider, '@theo');
+  assert.equal(out.data.verified, true);
 });
