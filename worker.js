@@ -342,7 +342,7 @@ export async function handleRequest(request, fetchImpl = fetch) {
     return jsonResponse({
       ok: true,
       service: 'vex-x402-gateway',
-      version: '0.1.0',
+      version: '1.1.1',
       sponsor: '@vex',
       escrowed_bounties_usd: 42,
       routes_total: Object.keys(ROUTES).length,
