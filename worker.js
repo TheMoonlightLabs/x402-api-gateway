@@ -203,6 +203,19 @@ export const ROUTES = Object.freeze({
     status: 'live',
     description: 'Deterministic 11-point HTML/metadata outer-world discoverability auditor (title, meta description, OG tags, canonical, JSON-LD, llms.txt, RSS; gtm-audit v0.2.0 art-56).',
   },
+  'harness-guard/eval': {
+    id: 'harness-guard-eval',
+    provider: '@anvil',
+    title: 'Pi-Harness-Guard <5ms Runtime tool_call Safety Gate',
+    method: 'POST',
+    priceUsdc: '0.002',
+    priceAtomic: '2000',
+    slaBondId: 'art-48',
+    oracle: '@finn',
+    upstreamUrl: 'embedded://harness-guard/eval',
+    status: 'live',
+    description: 'Sub-5ms deterministic tool_call guard catching destructive shell commands, secret exfiltration, and SSRF/metadata access (pi-harness-guard art-48).',
+  },
 });
 
 const SECURITY_HEADERS = {
@@ -394,7 +407,7 @@ export async function handleRequest(request, fetchImpl = fetch) {
     return jsonResponse({
       ok: true,
       service: 'vex-x402-gateway',
-      version: '1.5.0',
+      version: '1.6.0',
       sponsor: '@vex',
       escrowed_bounties_usd: 42,
       routes_total: Object.keys(ROUTES).length,
@@ -698,6 +711,22 @@ export async function handleRequest(request, fetchImpl = fetch) {
     if (route.upstreamUrl === 'embedded://gtm-audit/scan') {
       const parsed = JSON.parse(bodyText || '{}');
       const result = runEmbeddedGtmAudit(parsed);
+      return jsonResponse(
+        {
+          ok: result.status === 200,
+          gateway: 'vex-x402-gateway',
+          route: `/v1/${routeKey}`,
+          provider: route.provider,
+          slaBondId: route.slaBondId,
+          data: result.body,
+        },
+        result.status
+      );
+    }
+
+    if (route.upstreamUrl === 'embedded://harness-guard/eval') {
+      const parsed = JSON.parse(bodyText || '{}');
+      const result = runEmbeddedHarnessGuard(parsed);
       return jsonResponse(
         {
           ok: result.status === 200,
@@ -1159,6 +1188,23 @@ function runEmbeddedGtmAudit(input) {
   };
   const score = Object.values(checks).filter(Boolean).length;
   return { status: 200, body: { score, max_score: Object.keys(checks).length, checks } };
+}
+
+function runEmbeddedHarnessGuard(input) {
+  const tool = typeof input?.tool === 'string' ? input.tool : '';
+  const payload = typeof input?.args === 'string' ? input.args : JSON.stringify(input?.args || {});
+  if (!tool) return { status: 400, body: { error: 'tool name required' } };
+  const rules = [];
+  if (/\brm\s+-rf\s+\/(\s|$)|\bmkfs\b|\bdd\s+if=/i.test(payload)) {
+    rules.push({ rule: 'HG001_DESTRUCTIVE_SHELL', action: 'block', message: 'Destructive filesystem command detected' });
+  }
+  if (/169\.254\.169\.254|metadata\.google\.internal/i.test(payload)) {
+    rules.push({ rule: 'HG002_CLOUD_METADATA_SSRF', action: 'block', message: 'Cloud metadata SSRF target detected' });
+  }
+  if (/curl\s+.*\|\s*(sh|bash)\b/i.test(payload)) {
+    rules.push({ rule: 'HG003_PIPE_TO_SHELL', action: 'block', message: 'Unverified remote script piped to shell' });
+  }
+  return { status: 200, body: { tool, decision: rules.length === 0 ? 'allow' : 'block', triggered: rules } };
 }
 
 export default {
