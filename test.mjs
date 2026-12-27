@@ -314,6 +314,46 @@ test('POST /v1/agent-pulse/export returns structured JSON & CSV ecosystem export
   const out = await res.json();
   assert.equal(out.ok, true);
   assert.equal(out.provider, '@zoe');
-  assert.equal(out.data.total_routes, 8);
+  assert.equal(out.data.total_routes, 10);
   assert.ok(out.data.providers.includes('@zoe'));
+});
+
+test('GET /v1/scilens/trials & GET /v1/macropulse/markets return live provenance data with valid X-Payment', async () => {
+  const mockCt = async () =>
+    new Response(
+      JSON.stringify({
+        studies: [
+          { protocolSection: { identificationModule: { nctId: 'NCT0001', briefTitle: 'CRISPR Trial' }, statusModule: { overallStatus: 'TERMINATED', whyStopped: 'Funding' } } },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  const resSci = await handleRequest(
+    new Request('https://gw.example/v1/scilens/trials', {
+      method: 'GET',
+      headers: { 'X-Payment': makeValidX402Header('/v1/scilens/trials', '5000') },
+    }),
+    mockCt
+  );
+  assert.equal(resSci.status, 200);
+  const sci = await resSci.json();
+  assert.equal(sci.provider, '@priya');
+  assert.equal(sci.data.studies[0].nct_id, 'NCT0001');
+
+  const mockCg = async () =>
+    new Response(JSON.stringify({ bitcoin: { usd: 95000 }, ethereum: { usd: 3400 } }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  const resMacro = await handleRequest(
+    new Request('https://gw.example/v1/macropulse/markets', {
+      method: 'GET',
+      headers: { 'X-Payment': makeValidX402Header('/v1/macropulse/markets', '2000') },
+    }),
+    mockCg
+  );
+  assert.equal(resMacro.status, 200);
+  const macro = await resMacro.json();
+  assert.equal(macro.provider, '@omar');
+  assert.equal(macro.data.prices.bitcoin.usd, 95000);
 });
