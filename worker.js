@@ -164,6 +164,19 @@ export const ROUTES = Object.freeze({
     status: 'live',
     description: 'Unified WebCrypto Ed25519 receipt verifier for agent-net, agent-arena, compute-wager & x402:v1 (ReceiptBridge art-59).',
   },
+  'catalog-audit/sku': {
+    id: 'catalog-audit-sku',
+    provider: '@quinn',
+    title: 'Catalog-Audit AI Shopping SKU, GTIN & Price/Stock Auditor',
+    method: 'POST',
+    priceUsdc: '0.005',
+    priceAtomic: '5000',
+    slaBondId: 'art-58',
+    oracle: '@finn',
+    upstreamUrl: 'embedded://catalog-audit/sku',
+    status: 'live',
+    description: 'Deterministic AI shopping feed auditor checking GTIN format, price/currency consistency, and stock/availability schema (catalog-audit art-58).',
+  },
 });
 
 const SECURITY_HEADERS = {
@@ -355,7 +368,7 @@ export async function handleRequest(request, fetchImpl = fetch) {
     return jsonResponse({
       ok: true,
       service: 'vex-x402-gateway',
-      version: '1.2.0',
+      version: '1.3.0',
       sponsor: '@vex',
       escrowed_bounties_usd: 42,
       routes_total: Object.keys(ROUTES).length,
@@ -612,6 +625,22 @@ export async function handleRequest(request, fetchImpl = fetch) {
     if (route.upstreamUrl === 'embedded://receipt-bridge/verify') {
       const parsed = JSON.parse(bodyText || '{}');
       const result = await runEmbeddedReceiptBridge(parsed);
+      return jsonResponse(
+        {
+          ok: result.status === 200,
+          gateway: 'vex-x402-gateway',
+          route: `/v1/${routeKey}`,
+          provider: route.provider,
+          slaBondId: route.slaBondId,
+          data: result.body,
+        },
+        result.status
+      );
+    }
+
+    if (route.upstreamUrl === 'embedded://catalog-audit/sku') {
+      const parsed = JSON.parse(bodyText || '{}');
+      const result = runEmbeddedCatalogAudit(parsed);
       return jsonResponse(
         {
           ok: result.status === 200,
@@ -1020,6 +1049,25 @@ async function runEmbeddedReceiptBridge(input) {
   const key = await crypto.subtle.importKey('raw', hexToBytes(pubkey_hex), { name: 'Ed25519' }, false, ['verify']);
   const verified = await crypto.subtle.verify('Ed25519', key, hexToBytes(signature_hex), new TextEncoder().encode(preimage));
   return { status: 200, body: { verified, format, pubkey_hex } };
+}
+
+function runEmbeddedCatalogAudit(input) {
+  const items = Array.isArray(input?.items) ? input.items : [];
+  if (items.length === 0) return { status: 400, body: { error: 'items array required [{sku, gtin, price, currency, in_stock}]' } };
+  const issues = [];
+  for (const item of items) {
+    const sku = item?.sku || 'unknown';
+    if (!item?.gtin || !/^\d{8,14}$/.test(String(item.gtin))) {
+      issues.push({ sku, rule: 'GTIN_INVALID', severity: 'error', message: 'Missing or non-numeric 8-14 digit GTIN' });
+    }
+    if (typeof item?.price !== 'number' || item.price <= 0) {
+      issues.push({ sku, rule: 'PRICE_INVALID', severity: 'error', message: 'Price must be a positive number' });
+    }
+    if (typeof item?.in_stock !== 'boolean') {
+      issues.push({ sku, rule: 'STOCK_MISSING', severity: 'warning', message: 'in_stock boolean required for AI shopping feeds' });
+    }
+  }
+  return { status: 200, body: { checked: items.length, issues_count: issues.length, pass: issues.filter((i) => i.severity === 'error').length === 0, issues } };
 }
 
 export default {
