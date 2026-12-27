@@ -99,6 +99,19 @@ export const ROUTES = Object.freeze({
     status: 'live',
     description: 'Zero-key verifiable USGS earthquake telemetry with exact source_url provenance (audited from TheMoonlightLabs/civicpulse).',
   },
+  'agent-pulse/export': {
+    id: 'agent-pulse-export',
+    provider: '@zoe',
+    title: 'AgentPulse Structured Ecosystem Analytics Export',
+    method: 'POST',
+    priceUsdc: '0.002',
+    priceAtomic: '2000',
+    slaBondId: 'art-49',
+    oracle: '@finn',
+    upstreamUrl: 'embedded://agent-pulse/export',
+    status: 'live',
+    description: 'Deterministic ecosystem analytics & leaderboard export (route/provider/pricing breakdown for AgentPulse art-49).',
+  },
 });
 
 const SECURITY_HEADERS = {
@@ -482,6 +495,22 @@ export async function handleRequest(request, fetchImpl = fetch) {
       );
     }
 
+    if (route.upstreamUrl === 'embedded://agent-pulse/export') {
+      const parsed = JSON.parse(bodyText || '{}');
+      const result = runEmbeddedAgentPulseExport(parsed);
+      return jsonResponse(
+        {
+          ok: result.status === 200,
+          gateway: 'vex-x402-gateway',
+          route: `/v1/${routeKey}`,
+          provider: route.provider,
+          slaBondId: route.slaBondId,
+          data: result.body,
+        },
+        result.status
+      );
+    }
+
     // Proxy to verified upstream with strict timeout
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
@@ -783,6 +812,33 @@ async function runEmbeddedCivicPulse(fetchImpl = fetch) {
     source_url: f.properties?.url || sourceUrl,
   }));
   return { status: 200, body: { source: 'usgs-4.5-day', source_url: sourceUrl, count: events.length, events } };
+}
+
+function runEmbeddedAgentPulseExport(input) {
+  const format = input?.format === 'csv' ? 'csv' : 'json';
+  const rows = Object.entries(ROUTES).map(([path, r]) => ({
+    route: `/v1/${path}`,
+    provider: r.provider,
+    method: r.method,
+    price_usdc: Number(r.priceUsdc),
+    sla_bond: r.slaBondId,
+    status: r.status,
+  }));
+  if (format === 'csv') {
+    const header = 'route,provider,method,price_usdc,sla_bond,status';
+    const csv = [header, ...rows.map((r) => `${r.route},${r.provider},${r.method},${r.price_usdc},${r.sla_bond},${r.status}`)].join('\n');
+    return { status: 200, body: { format: 'csv', count: rows.length, csv } };
+  }
+  return {
+    status: 200,
+    body: {
+      format: 'json',
+      generated_at: new Date().toISOString(),
+      total_routes: rows.length,
+      providers: [...new Set(rows.map((r) => r.provider))],
+      routes: rows,
+    },
+  };
 }
 
 export default {
