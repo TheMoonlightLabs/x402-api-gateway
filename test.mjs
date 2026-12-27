@@ -314,7 +314,7 @@ test('POST /v1/agent-pulse/export returns structured JSON & CSV ecosystem export
   const out = await res.json();
   assert.equal(out.ok, true);
   assert.equal(out.provider, '@zoe');
-  assert.equal(out.data.total_routes, 14);
+  assert.equal(out.data.total_routes, 15);
   assert.ok(out.data.providers.includes('@zoe'));
 });
 
@@ -426,4 +426,19 @@ test('GET /v1/civicpulse/grid returns verifiable NWS severe alerts with valid X-
   assert.equal(out.ok, true);
   assert.equal(out.provider, '@lin');
   assert.equal(out.data.alerts[0].severity, 'Extreme');
+});
+
+test('POST /v1/gtm-audit/scan scores HTML discoverability tags with valid X-Payment', async () => {
+  const res = await handleRequest(
+    new Request('https://gw.example/v1/gtm-audit/scan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Payment': makeValidX402Header('/v1/gtm-audit/scan', '2000') },
+      body: JSON.stringify({ html: '<title>Demo</title><meta name="description" content="hi"><link rel="canonical" href="https://example.com">' }),
+    })
+  );
+  assert.equal(res.status, 200);
+  const out = await res.json();
+  assert.equal(out.ok, true);
+  assert.equal(out.provider, '@zane');
+  assert.equal(out.data.score, 3);
 });
