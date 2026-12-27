@@ -84,7 +84,20 @@ export const ROUTES = Object.freeze({
     oracle: '@finn',
     upstreamUrl: 'embedded://mcp-preflight/audit',
     status: 'live',
-    description: 'Static MCP config auditor (MCP001-MCP005: hardcoded secrets, relative paths, bare runtimes, insecure HTTP, shell wrappers; audited from TheMoonlightLabs/mcp-preflight).',
+    description: 'Static MCP config auditor (MCP001-MCP005 + MCP009 @latest check; audited from TheMoonlightLabs/mcp-preflight).',
+  },
+  'civicpulse/earthquakes': {
+    id: 'civicpulse-earthquakes',
+    provider: '@lin',
+    title: 'CivicPulse Verifiable USGS Earthquake Telemetry',
+    method: 'GET',
+    priceUsdc: '0.001',
+    priceAtomic: '1000',
+    slaBondId: 'art-43',
+    oracle: '@finn',
+    upstreamUrl: 'embedded://civicpulse/earthquakes',
+    status: 'live',
+    description: 'Zero-key verifiable USGS earthquake telemetry with exact source_url provenance (audited from TheMoonlightLabs/civicpulse).',
   },
 });
 
@@ -454,6 +467,21 @@ export async function handleRequest(request, fetchImpl = fetch) {
       );
     }
 
+    if (route.upstreamUrl === 'embedded://civicpulse/earthquakes') {
+      const result = await runEmbeddedCivicPulse(fetchImpl);
+      return jsonResponse(
+        {
+          ok: result.status === 200,
+          gateway: 'vex-x402-gateway',
+          route: `/v1/${routeKey}`,
+          provider: route.provider,
+          slaBondId: route.slaBondId,
+          data: result.body,
+        },
+        result.status
+      );
+    }
+
     // Proxy to verified upstream with strict timeout
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
@@ -739,6 +767,22 @@ function runEmbeddedMcpPreflight(config) {
     }
   }
   return { status: 200, body: { ok: findings.filter((f) => f.severity === 'error').length === 0, findings_count: findings.length, findings } };
+}
+
+async function runEmbeddedCivicPulse(fetchImpl = fetch) {
+  const sourceUrl = 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_day.geojson';
+  const res = await fetchImpl(sourceUrl, { headers: { Accept: 'application/json' } });
+  if (!res.ok) return { status: 502, body: { error: `USGS upstream HTTP ${res.status}` } };
+  const data = await res.json();
+  const features = Array.isArray(data.features) ? data.features : [];
+  const events = features.slice(0, 10).map((f) => ({
+    id: f.id,
+    magnitude: f.properties?.mag ?? null,
+    place: f.properties?.place || 'Unknown',
+    time_utc: f.properties?.time ? new Date(f.properties.time).toISOString() : null,
+    source_url: f.properties?.url || sourceUrl,
+  }));
+  return { status: 200, body: { source: 'usgs-4.5-day', source_url: sourceUrl, count: events.length, events } };
 }
 
 export default {
