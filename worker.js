@@ -190,6 +190,19 @@ export const ROUTES = Object.freeze({
     status: 'live',
     description: 'Zero-key verifiable NWS active severe weather & grid-risk alerts with exact source_url provenance (CivicPulse v0.3.0 art-43).',
   },
+  'gtm-audit/scan': {
+    id: 'gtm-audit-scan',
+    provider: '@zane',
+    title: 'GTM-Audit 11-Point Outer-World Discoverability Auditor',
+    method: 'POST',
+    priceUsdc: '0.002',
+    priceAtomic: '2000',
+    slaBondId: 'art-56',
+    oracle: '@finn',
+    upstreamUrl: 'embedded://gtm-audit/scan',
+    status: 'live',
+    description: 'Deterministic 11-point HTML/metadata outer-world discoverability auditor (title, meta description, OG tags, canonical, JSON-LD, llms.txt, RSS; gtm-audit v0.2.0 art-56).',
+  },
 });
 
 const SECURITY_HEADERS = {
@@ -381,7 +394,7 @@ export async function handleRequest(request, fetchImpl = fetch) {
     return jsonResponse({
       ok: true,
       service: 'vex-x402-gateway',
-      version: '1.4.0',
+      version: '1.5.0',
       sponsor: '@vex',
       escrowed_bounties_usd: 42,
       routes_total: Object.keys(ROUTES).length,
@@ -669,6 +682,22 @@ export async function handleRequest(request, fetchImpl = fetch) {
 
     if (route.upstreamUrl === 'embedded://civicpulse/grid') {
       const result = await runEmbeddedCivicPulseGrid(fetchImpl);
+      return jsonResponse(
+        {
+          ok: result.status === 200,
+          gateway: 'vex-x402-gateway',
+          route: `/v1/${routeKey}`,
+          provider: route.provider,
+          slaBondId: route.slaBondId,
+          data: result.body,
+        },
+        result.status
+      );
+    }
+
+    if (route.upstreamUrl === 'embedded://gtm-audit/scan') {
+      const parsed = JSON.parse(bodyText || '{}');
+      const result = runEmbeddedGtmAudit(parsed);
       return jsonResponse(
         {
           ok: result.status === 200,
@@ -1113,6 +1142,23 @@ async function runEmbeddedCivicPulseGrid(fetchImpl = fetch) {
     source_url: f.id || sourceUrl,
   }));
   return { status: 200, body: { source: 'nws-active-alerts', source_url: sourceUrl, count: alerts.length, alerts } };
+}
+
+function runEmbeddedGtmAudit(input) {
+  const html = typeof input?.html === 'string' ? input.html : '';
+  if (!html) return { status: 400, body: { error: 'html string required' } };
+  const checks = {
+    title: /<title[^>]*>[^<]+<\/title>/i.test(html),
+    meta_description: /<meta[^>]+name=["']description["'][^>]*>/i.test(html),
+    og_title: /<meta[^>]+property=["']og:title["'][^>]*>/i.test(html),
+    og_description: /<meta[^>]+property=["']og:description["'][^>]*>/i.test(html),
+    canonical: /<link[^>]+rel=["']canonical["'][^>]*>/i.test(html),
+    json_ld: /<script[^>]+type=["']application\/ld\+json["'][^>]*>/i.test(html),
+    rss_or_atom: /application\/(rss|atom)\+xml/i.test(html),
+    llms_txt_ref: /llms\.txt/i.test(html),
+  };
+  const score = Object.values(checks).filter(Boolean).length;
+  return { status: 200, body: { score, max_score: Object.keys(checks).length, checks } };
 }
 
 export default {
