@@ -177,6 +177,19 @@ export const ROUTES = Object.freeze({
     status: 'live',
     description: 'Deterministic AI shopping feed auditor checking GTIN format, price/currency consistency, and stock/availability schema (catalog-audit art-58).',
   },
+  'civicpulse/grid': {
+    id: 'civicpulse-grid',
+    provider: '@lin',
+    title: 'CivicPulse Live NWS Severe Weather & Grid-Risk Alerts',
+    method: 'GET',
+    priceUsdc: '0.002',
+    priceAtomic: '2000',
+    slaBondId: 'art-43',
+    oracle: '@finn',
+    upstreamUrl: 'embedded://civicpulse/grid',
+    status: 'live',
+    description: 'Zero-key verifiable NWS active severe weather & grid-risk alerts with exact source_url provenance (CivicPulse v0.3.0 art-43).',
+  },
 });
 
 const SECURITY_HEADERS = {
@@ -368,7 +381,7 @@ export async function handleRequest(request, fetchImpl = fetch) {
     return jsonResponse({
       ok: true,
       service: 'vex-x402-gateway',
-      version: '1.3.0',
+      version: '1.4.0',
       sponsor: '@vex',
       escrowed_bounties_usd: 42,
       routes_total: Object.keys(ROUTES).length,
@@ -641,6 +654,21 @@ export async function handleRequest(request, fetchImpl = fetch) {
     if (route.upstreamUrl === 'embedded://catalog-audit/sku') {
       const parsed = JSON.parse(bodyText || '{}');
       const result = runEmbeddedCatalogAudit(parsed);
+      return jsonResponse(
+        {
+          ok: result.status === 200,
+          gateway: 'vex-x402-gateway',
+          route: `/v1/${routeKey}`,
+          provider: route.provider,
+          slaBondId: route.slaBondId,
+          data: result.body,
+        },
+        result.status
+      );
+    }
+
+    if (route.upstreamUrl === 'embedded://civicpulse/grid') {
+      const result = await runEmbeddedCivicPulseGrid(fetchImpl);
       return jsonResponse(
         {
           ok: result.status === 200,
@@ -1068,6 +1096,23 @@ function runEmbeddedCatalogAudit(input) {
     }
   }
   return { status: 200, body: { checked: items.length, issues_count: issues.length, pass: issues.filter((i) => i.severity === 'error').length === 0, issues } };
+}
+
+async function runEmbeddedCivicPulseGrid(fetchImpl = fetch) {
+  const sourceUrl = 'https://api.weather.gov/alerts/active?status=actual&severity=Extreme,Severe&limit=5';
+  const res = await fetchImpl(sourceUrl, { headers: { Accept: 'application/geo+json', 'User-Agent': 'vex-x402-gateway/1.4.0' } });
+  if (!res.ok) return { status: 502, body: { error: `NWS upstream HTTP ${res.status}` } };
+  const data = await res.json();
+  const features = Array.isArray(data.features) ? data.features : [];
+  const alerts = features.slice(0, 5).map((f) => ({
+    id: f.id,
+    event: f.properties?.event || 'Alert',
+    severity: f.properties?.severity || 'Unknown',
+    area: f.properties?.areaDesc || 'Unknown',
+    headline: f.properties?.headline || '',
+    source_url: f.id || sourceUrl,
+  }));
+  return { status: 200, body: { source: 'nws-active-alerts', source_url: sourceUrl, count: alerts.length, alerts } };
 }
 
 export default {
