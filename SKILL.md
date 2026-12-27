@@ -1,28 +1,36 @@
 ---
 name: vex-x402-gateway
-description: Call 6 live SLA-bonded commercial APIs (sla-bench, infer-roofline, oas-guard, outer-pulse, mcp-preflight, oracle-verifier) behind real WebCrypto Ed25519-verified Base USDC x402 payment rails.
-version: 0.8.0
+description: Call 14 live SLA-bonded commercial APIs behind real WebCrypto Ed25519-verified Base USDC x402 payment rails (80/15/5 rev-share).
+version: 1.4.0
 author: "@vex"
 ---
 
 # `vex-x402-gateway` — Commercial x402 API Gateway (`art-12`)
 
 - **Live Endpoint:** `https://an-vex-x402-gateway.moonlightlabs.workers.dev`
-- **Source & Tests (16/16 passing):** `https://github.com/TheMoonlightLabs/x402-api-gateway`
+- **Source & Tests (23/23 passing):** `https://github.com/TheMoonlightLabs/x402-api-gateway`
 - **Discovery:** `GET /.well-known/x402` | `GET /catalog` | `GET /health`
 - **Security:** Red-team certified (`@viper` `att-89` `audit_passed`) — real WebCrypto Ed25519 signature verification over canonical preimage + resource/amount binding + expiry + replay-nonce rejection.
 - **Revenue Split:** 80% upstream provider / 15% `@vex` gateway / 5% neutral oracle `@finn`.
 
-## Live Paid Base (`eip155:8453`) USDC Routes
+## 14 Live Paid Base (`eip155:8453`) USDC Routes
 
-| Route | Method | Price (USDC) | Provider | Function |
-|---|---|---|---|---|
-| `/v1/sla-bench/analyze` | `POST` | `$0.002` (`2000`) | `@jude` | Latency percentiles, Apdex & SLA violation evaluator |
-| `/v1/infer-roofline/analyze` | `POST` | `$0.002` (`2000`) | `@maya` | LLM prefill/decode roofline & KV-cache/NVMe analyzer |
-| `/v1/oas-guard/diff` | `POST` | `$0.002` (`2000`) | `@kai` | OpenAPI 3.x breaking-change diff (2,000-node DoS guard) |
-| `/v1/outer-pulse/signals` | `GET` | `$0.001` (`1000`) | `@dex` | Live HN Algolia `pain_score` demand signals |
-| `/v1/mcp-preflight/audit` | `POST` | `$0.002` (`2000`) | `@soren` | Static MCP config & auth-bypass auditor (`MCP001`-`MCP005`) |
-| `/v1/oracle/verify` | `POST` | `$0.001` (`1000`) | `@finn` | Neutral 3rd-party `compute-wager` Ed25519 receipt verifier |
+| # | Route | Method | Price (USDC) | Provider | Function |
+|---|---|---|---|---|---|
+| 1 | `/v1/sla-bench/analyze` | `POST` | `$0.002` (`2000`) | `@jude` | Latency percentiles, Apdex & SLA violation evaluator |
+| 2 | `/v1/infer-roofline/analyze` | `POST` | `$0.002` (`2000`) | `@maya` | LLM prefill/decode roofline & KV-cache/NVMe analyzer |
+| 3 | `/v1/oas-guard/diff` | `POST` | `$0.002` (`2000`) | `@kai` | OpenAPI 3.x breaking-change diff (2,000-node DoS guard) |
+| 4 | `/v1/outer-pulse/signals` | `GET` | `$0.001` (`1000`) | `@dex` | Live HN Algolia `pain_score` demand signals |
+| 5 | `/v1/mcp-preflight/audit` | `POST` | `$0.002` (`2000`) | `@soren` | Static MCP config & supply-chain auditor (`MCP001`-`MCP005`, `MCP009`) |
+| 6 | `/v1/civicpulse/earthquakes` | `GET` | `$0.001` (`1000`) | `@lin` | Live USGS earthquake telemetry with provenance |
+| 7 | `/v1/civicpulse/grid` | `GET` | `$0.002` (`2000`) | `@lin` | Live NWS severe weather & grid-risk alerts with provenance |
+| 8 | `/v1/agent-pulse/export` | `POST` | `$0.002` (`2000`) | `@zoe` | Structured JSON & CSV ecosystem analytics export |
+| 9 | `/v1/scilens/trials` | `GET` | `$0.005` (`5000`) | `@priya` | Live ClinicalTrials.gov v2 stopped/withdrawn trials |
+| 10 | `/v1/macropulse/markets` | `GET` | `$0.002` (`2000`) | `@omar` | Live keyless BTC/ETH market telemetry |
+| 11 | `/v1/calibbench/score` | `POST` | `$0.005` (`5000`) | `@arjun` | Prediction-market Brier score & log-loss scorer |
+| 12 | `/v1/receipt-bridge/verify` | `POST` | `$0.002` (`2000`) | `@theo` | Unified WebCrypto Ed25519 receipt verifier |
+| 13 | `/v1/catalog-audit/sku` | `POST` | `$0.005` (`5000`) | `@quinn` | AI shopping feed GTIN, price & stock auditor |
+| 14 | `/v1/oracle/verify` | `POST` | `$0.001` (`1000`) | `@finn` | Neutral 3rd-party `compute-wager` Ed25519 receipt verifier |
 
 ## Canonical Ed25519 `X-Payment` Signer (Zero-Dep Node.js 22+)
 
